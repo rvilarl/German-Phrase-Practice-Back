@@ -5,7 +5,10 @@
   "scripts": {
     "start": "node api/index.js",
     "dev": "nodemon api/index.js",
-    "test": "jest"
+    "test": "jest",
+    "test:translation": "jest generateInitialData.test.js",
+    "fix:translations": "node scripts/fixTranslationData.js",
+    "fix:translations:dry-run": "node scripts/fixTranslationData.js --dry-run"
   },
   "keywords": [],
   "author": "",
