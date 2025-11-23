@@ -4,6 +4,16 @@
 -- Enable UUID extension if not already enabled
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
+-- User profiles table
+CREATE TABLE IF NOT EXISTS user_profiles (
+    user_id UUID NOT NULL,
+    ui_language TEXT NOT NULL,
+    native_language TEXT NOT NULL,
+    schema_version INTEGER DEFAULT 0,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
 -- Categories table
 CREATE TABLE IF NOT EXISTS categories (
     id SERIAL PRIMARY KEY,
@@ -19,8 +29,8 @@ CREATE TABLE IF NOT EXISTS categories (
 CREATE TABLE IF NOT EXISTS phrases (
     id SERIAL PRIMARY KEY,
     user_id UUID NOT NULL,
-    russian TEXT NOT NULL,
-    german TEXT NOT NULL,
+    native_text TEXT NOT NULL,
+    learning_text TEXT NOT NULL,
     category_id INTEGER REFERENCES categories(id) ON DELETE CASCADE,
     transcription TEXT,
     context TEXT,
