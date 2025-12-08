@@ -36,6 +36,7 @@ describe("Initial Data Generation Tests", () => {
         "ja",
         "ar",
         "hi",
+        "mr",
       ];
       expectedLanguages.forEach((lang) => {
         expect(LANGUAGE_NAMES).toHaveProperty(lang);
@@ -44,7 +45,7 @@ describe("Initial Data Generation Tests", () => {
     });
 
     test("NEEDS_TRANSCRIPTION should contain non-Latin script languages", () => {
-      const nonLatinLanguages = ["zh", "ja", "ar", "ru", "hi"];
+      const nonLatinLanguages = ["zh", "ja", "ar", "ru", "hi", "mr"];
       nonLatinLanguages.forEach((lang) => {
         expect(NEEDS_TRANSCRIPTION).toContain(lang);
       });

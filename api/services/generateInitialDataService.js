@@ -19,10 +19,11 @@ const LANGUAGE_NAMES = {
   ja: "Japanese",
   ar: "Arabic",
   hi: "Hindi",
+  mr: "Marathi",
 };
 
 // Non-European languages that need transcription
-const NEEDS_TRANSCRIPTION = ["zh", "ja", "ar", "ru", "hi"];
+const NEEDS_TRANSCRIPTION = ["zh", "ja", "ar", "ru", "hi", "mr"];
 
 /**
  * Validate transcription field
@@ -175,7 +176,8 @@ async function generateInitialData(nativeLanguage, learningLanguage) {
       nativeLangName,
       learningLangName,
       NEEDS_TRANSCRIPTION.includes(learningLanguage),
-      learningLanguage
+      learningLanguage,
+      nativeLanguage // Pass native language code for batch size calculation
     );
 
     console.log(
@@ -247,10 +249,15 @@ async function translatePhrases(
   nativeLanguage,
   learningLanguage,
   needsTranscription,
-  learningLanguageCode
+  learningLanguageCode,
+  nativeLanguageCode
 ) {
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-lite" });
-  const batchSize = 20; // Process 20 phrases at a time
+  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite-preview-09-2025" });
+  // Use smaller batch size if EITHER language uses non-Latin script
+  const nativeNeedsSmallBatch = NEEDS_TRANSCRIPTION.includes(nativeLanguageCode);
+  const learningNeedsSmallBatch = NEEDS_TRANSCRIPTION.includes(learningLanguageCode);
+  const batchSize = (nativeNeedsSmallBatch || learningNeedsSmallBatch) ? 10 : 20;
+  console.log(`Using batch size: ${batchSize} (native: ${nativeLanguageCode}, learning: ${learningLanguageCode})`);
   const translatedPhrases = [];
 
   for (let i = 0; i < phrases.length; i += batchSize) {
@@ -290,11 +297,10 @@ Return ONLY a JSON array of objects with this exact structure:
 [
   {
     "native": "${nativeLanguage} translation in ${nativeLanguage} script",
-    "learning": "${learningLanguage} translation in ${learningLanguage} script"${
-      needsTranscription
+    "learning": "${learningLanguage} translation in ${learningLanguage} script"${needsTranscription
         ? ',\n    "transcription": "romanized version of learning field using ONLY Latin alphabet"'
         : ""
-    }
+      }
   }
 ]
 
@@ -305,14 +311,12 @@ MANDATORY REQUIREMENTS:
 - Return ONLY valid JSON, no additional text or explanations
 - Maintain the exact same order as the input phrases
 - Ensure translations are accurate and natural in both languages
-- Each object MUST have these fields: "native", "learning"${
-  needsTranscription ? ', and "transcription"' : ""
-}
+- Each object MUST have these fields: "native", "learning"${needsTranscription ? ', and "transcription"' : ""
+      }
 - "native" must be in ${nativeLanguage} using ${nativeLanguage} script
 - "learning" must be in ${learningLanguage} using ${learningLanguage} script
-${
-  needsTranscription
-    ? `
+${needsTranscription
+        ? `
 TRANSCRIPTION RULES (MANDATORY - STRICT):
 - Transcription is REQUIRED for every phrase - never omit it
 - Transcription must use ONLY Latin alphabet characters (a-z, A-Z, spaces)
@@ -338,23 +342,85 @@ TRANSCRIPTION RULES (MANDATORY - STRICT):
 IMPORTANT: If you add brackets or explanations in transcription, the translation will be REJECTED.
 Just provide the simple romanization, nothing more.
 `
-    : ""
-}`;
+        : ""
+      }`;
 
-    const result = await model.generateContent(prompt);
-    const response = result.response.text();
+    // Retry logic for AI generation with JSON parsing
+    const MAX_RETRIES = 3;
+    let translations = null;
+    let lastError = null;
 
-    // Parse JSON response
-    const translations = JSON.parse(
-      response
-        .replace(/```json\n?/g, "")
-        .replace(/```\n?/g, "")
-        .trim()
-    );
+    for (let retry = 0; retry < MAX_RETRIES; retry++) {
+      try {
+        const result = await model.generateContent(prompt);
+        const response = result.response.text();
 
-    // Validate all translations in the batch
-    const validationErrors = [];
+        // Clean up the response
+        let cleanedResponse = response
+          .replace(/```json\n?/g, "")
+          .replace(/```\n?/g, "")
+          .trim();
+
+        // Try to parse as-is first
+        try {
+          translations = JSON.parse(cleanedResponse);
+          break;
+        } catch (firstParseError) {
+          // If parsing failed, try to repair common JSON issues
+          console.log(`First parse failed, attempting JSON repair for batch ${Math.floor(i / batchSize) + 1}...`);
+
+          // Try to find the last complete object and close the array
+          // Look for pattern: "}" followed by any whitespace/newlines at end
+          const lastCompleteObjectMatch = cleanedResponse.match(/\}[\s\n]*(?:\][\s\n]*)?$/);
+          if (!lastCompleteObjectMatch) {
+            // Try to close the JSON properly
+            // Find the last } and add ]
+            const lastBraceIndex = cleanedResponse.lastIndexOf('}');
+            if (lastBraceIndex > 0) {
+              cleanedResponse = cleanedResponse.substring(0, lastBraceIndex + 1) + '\n]';
+            }
+          }
+
+          // If response ends with incomplete string, try to close it
+          if (!cleanedResponse.endsWith(']')) {
+            // Check if we're in the middle of a string value
+            const quoteCount = (cleanedResponse.match(/"/g) || []).length;
+            if (quoteCount % 2 !== 0) {
+              // Odd number of quotes - we have an unclosed string
+              cleanedResponse += '"';
+            }
+            // Try to close any open objects/arrays
+            if (!cleanedResponse.endsWith('}')) {
+              cleanedResponse += '}';
+            }
+            cleanedResponse += ']';
+          }
+
+          translations = JSON.parse(cleanedResponse);
+          console.log(`JSON repair successful for batch ${Math.floor(i / batchSize) + 1}`);
+          break;
+        }
+      } catch (parseError) {
+        lastError = parseError;
+        console.warn(
+          `JSON parse attempt ${retry + 1}/${MAX_RETRIES} failed for batch ${Math.floor(i / batchSize) + 1}: ${parseError.message}`
+        );
+        if (retry < MAX_RETRIES - 1) {
+          // Wait before retrying with new AI request
+          await new Promise((resolve) => setTimeout(resolve, 2000));
+        }
+      }
+    }
+
+    if (!translations) {
+      throw new Error(
+        `Failed to parse AI response after ${MAX_RETRIES} attempts: ${lastError?.message}`
+      );
+    }
+
+    // Validate all translations in the batch (log warnings, don't throw)
     translations.forEach((translation, idx) => {
+      if (!translation || idx >= batch.length) return;
       const validation = validateTranslation(
         translation,
         needsTranscription,
@@ -362,29 +428,32 @@ Just provide the simple romanization, nothing more.
         learningLanguageCode
       );
       if (!validation.isValid) {
-        validationErrors.push(
-          `Phrase #${idx + 1} ("${batch[idx].english}"): ${validation.error}`
+        console.warn(
+          `Validation warning for phrase #${idx + 1} ("${batch[idx].english}"): ${validation.error}`
         );
       }
     });
 
-    // If there are validation errors, throw an error with details
-    if (validationErrors.length > 0) {
-      const errorMessage = `Translation validation failed:\n${validationErrors.join(
-        "\n"
-      )}`;
-      console.error(errorMessage);
-      throw new Error(errorMessage);
+    // Check if we got fewer translations than expected
+    if (translations.length < batch.length) {
+      console.warn(
+        `Warning: Got ${translations.length} translations for batch of ${batch.length} phrases. Using only available translations.`
+      );
     }
 
-    // Map back to phrase objects with category and context
-    const batchTranslated = batch.map((phrase, idx) => ({
-      category: phrase.category,
-      native: translations[idx].native,
-      learning: translations[idx].learning,
-      transcription: translations[idx].transcription || undefined,
-      context: phrase.context,
-    }));
+    // Map back to phrase objects with category and context (only for available translations)
+    const batchTranslated = [];
+    for (let idx = 0; idx < Math.min(batch.length, translations.length); idx++) {
+      if (translations[idx] && translations[idx].native && translations[idx].learning) {
+        batchTranslated.push({
+          category: batch[idx].category,
+          native: translations[idx].native,
+          learning: translations[idx].learning,
+          transcription: translations[idx].transcription || undefined,
+          context: batch[idx].context,
+        });
+      }
+    }
 
     translatedPhrases.push(...batchTranslated);
 

@@ -79,7 +79,7 @@ async function regenerateTranslation(
   learningLanguage,
   needsTranscription
 ) {
-  const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash-lite" });
+  const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash-lite-preview-09-2025" });
 
   const prompt = `You are a professional translator. Translate the English phrase to both ${nativeLanguage} and ${learningLanguage}.
 
@@ -90,23 +90,21 @@ CRITICAL REQUIREMENTS:
 2. "learning": Translation in ${learningLanguage} (in ${learningLanguage} script - NOT transcription!)
 3. ${needsTranscription ? `"transcription": Latin alphabet romanization of ${learningLanguage} word ONLY` : "No transcription needed"}
 
-${
-  needsTranscription
-    ? `
+${needsTranscription
+      ? `
 IMPORTANT:
 - "learning" must be in ${learningLanguage} script (e.g., Hindi: "नमस्ते", Arabic: "مرحبا", Chinese: "你好")
 - "transcription" must be Latin alphabet ONLY (e.g., "namaste", "marhaba", "ni hao")
 - These are TWO SEPARATE FIELDS with different values!
 `
-    : ""
-}
+      : ""
+    }
 
 Return ONLY a JSON object with this structure:
 {
   "native": "${nativeLanguage} translation in ${nativeLanguage} script",
-  "learning": "${learningLanguage} translation in ${learningLanguage} script"${
-    needsTranscription ? ',\n  "transcription": "Latin alphabet romanization"' : ""
-  }
+  "learning": "${learningLanguage} translation in ${learningLanguage} script"${needsTranscription ? ',\n  "transcription": "Latin alphabet romanization"' : ""
+    }
 }
 
 No additional text or explanations.`;
